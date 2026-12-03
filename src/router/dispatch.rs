@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, time::{Duration, Instant}};
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use crate::config::GenerativeProtocol;
 use tracing::{info, warn};
 
@@ -170,7 +170,7 @@ impl DownstreamDispatcher {
         state: Option<&Value>,
         questions: Option<&serde_json::Map<String, Value>>,
     ) -> Result<DispatchOutcome, DispatchFailure> {
-        self.execute_with_messages(request_id, strategy, prompt, state, questions, None).await
+        self.execute_with_messages(request_id, strategy, prompt, state, questions, None, None).await
     }
 
     pub async fn execute_with_messages(
@@ -179,8 +179,9 @@ impl DownstreamDispatcher {
         strategy: Strategy,
         prompt: &str,
         state: Option<&Value>,
-        questions: Option<&serde_json::Map<String, Value>>,
+        questions: Option<&Map<String, Value>>,
         messages: Option<&Value>,
+        options: Option<&Map<String, Value>>,
     ) -> Result<DispatchOutcome, DispatchFailure> {
         let started = Instant::now();
         let mut attempts = Vec::with_capacity(2);
@@ -199,7 +200,7 @@ impl DownstreamDispatcher {
                             failure_reason: Some("decision_disabled".into()),
                         });
                         return self.invoke_generative(
-                            request_id, prompt, attempts, started, messages,
+                            request_id, prompt, attempts, started, messages, options,
                         ).await;
                     }
                 };
@@ -259,7 +260,7 @@ impl DownstreamDispatcher {
                             error = %error,
                             "decision attempt did not produce an accepted result; trying generative"
                         );
-                        self.invoke_generative(request_id, prompt, attempts, started, messages).await
+                        self.invoke_generative(request_id, prompt, attempts, started, messages, options).await
                     }
                 }
             }
@@ -294,6 +295,7 @@ impl DownstreamDispatcher {
         mut attempts: Vec<DispatchAttempt>,
         started: Instant,
         messages: Option<&Value>,
+        options: Option<&Map<String, Value>>,
     ) -> Result<DispatchOutcome, DispatchFailure> {
         let Some(generative) = self.generative.as_ref() else {
             let reason = "generative_disabled";
@@ -319,7 +321,7 @@ impl DownstreamDispatcher {
             });
         };
 
-        match generative.invoke_with_messages(request_id, prompt, messages).await {
+        match generative.invoke_with_messages(request_id, prompt, messages, options).await {
             Ok((payload, elapsed)) => {
                 attempts.push(DispatchAttempt {
                     strategy: Strategy::Generative,
