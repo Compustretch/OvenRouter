@@ -238,11 +238,39 @@ mod tests {
         .unwrap();
         let messages = json!([
             {"role": "system", "content": "Keep answers concise."},
+            {
+                "role": "assistant",
+                "content": null,
+                "tool_calls": [{
+                    "id": "call_lookup",
+                    "type": "function",
+                    "function": {"name": "lookup", "arguments": "{}"}
+                }]
+            },
+            {"role": "tool", "tool_call_id": "call_lookup", "content": "lookup result"},
             {"role": "user", "content": "Say hello."}
         ]);
+        let options = json!({
+            "tools": [{
+                "type": "function",
+                "function": {
+                    "name": "lookup",
+                    "description": "Look up a record",
+                    "parameters": {"type": "object", "properties": {}}
+                }
+            }],
+            "tool_choice": "auto",
+            "temperature": 0.25,
+            "max_tokens": 512
+        });
 
         let (body, _) = runner
-            .invoke_with_messages("request-123", "Say hello.", Some(&messages), None)
+            .invoke_with_messages(
+                "request-123",
+                "Say hello.",
+                Some(&messages),
+                options.as_object(),
+            )
             .await
             .unwrap();
 
