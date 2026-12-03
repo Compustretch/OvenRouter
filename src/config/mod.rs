@@ -104,6 +104,43 @@ mod tests {
     }
 
     #[test]
+    fn parses_cloudflare_openai_compatible_generative_settings() {
+        let config = parse(r#"
+            [router.generative]
+            enabled = true
+            protocol = "open_ai_chat_completions"
+            endpoint = "https://api.cloudflare.com/client/v4/accounts/account-id/ai/v1/chat/completions"
+            model = "deepseek-ai/deepseek-v4.1-flash-1017"
+            api_key_env = "CLOUDFLARE_API_TOKEN"
+            headers = { "cf-aig-gateway-id" = "default", "cf-aig-allowed-providers" = "subconscious" }
+        "#).unwrap();
+
+        assert_eq!(
+            config.router.generative.protocol,
+            GenerativeProtocol::OpenAiChatCompletions
+        );
+        assert_eq!(
+            config.router.generative.api_key_env.as_deref(),
+            Some("CLOUDFLARE_API_TOKEN")
+        );
+        assert_eq!(
+            config.router.generative.headers.get("cf-aig-allowed-providers").map(String::as_str),
+            Some("subconscious")
+        );
+    }
+
+    #[test]
+    fn rejects_authorization_header_when_api_key_env_is_configured() {
+        let result = parse(r#"
+            [router.generative]
+            enabled = true
+            api_key_env = "CLOUDFLARE_API_TOKEN"
+            headers = { "Authorization" = "Bearer hard-coded-secret" }
+        "#);
+        assert!(result.is_err_and(|error| error.to_string().contains("must not set Authorization")));
+    }
+
+    #[test]
     fn rejects_legacy_downstream_tier_numbering() {
         assert!(parse("[router.tier5]\nenabled = true\n").is_err());
         assert!(parse("[router.tier6]\nenabled = true\n").is_err());
