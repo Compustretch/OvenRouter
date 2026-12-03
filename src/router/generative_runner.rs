@@ -171,9 +171,33 @@ mod tests {
         let (tx, rx) = tokio::sync::oneshot::channel();
         tokio::spawn(async move {
             if let Ok((mut stream, _)) = listener.accept().await {
-                let mut request = [0u8; 8192];
-                let n = stream.read(&mut request).await.unwrap_or(0);
-                let text = String::from_utf8_lossy(&request[..n]).to_string();
+                let mut request = Vec::with_capacity(8192);
+                let mut buffer = [0u8; 2048];
+                loop {
+                    let n = stream.read(&mut buffer).await.unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..n]);
+
+                    if let Some(header_end) = request.windows(4).position(|window| window == b"\\r\\n\\r\\n") {
+                        let headers = String::from_utf8_lossy(&request[..header_end]);
+                        let content_length = headers.lines()
+                            .find_map(|line| {
+                                let (name, value) = line.split_once(':')?;
+                                if name.eq_ignore_ascii_case("content-length") {
+                                    value.trim().parse::<usize>().ok()
+                                } else {
+                                    None
+                                }
+                            })
+                            .unwrap_or(0);
+                        if request.len() >= header_end + 4 + content_length {
+                            break;
+                        }
+                    }
+                }
+                let text = String::from_utf8_lossy(&request).to_string();
                 let _ = tx.send(text);
                 let response = format!(
                     "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
