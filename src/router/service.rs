@@ -95,12 +95,36 @@ pub struct CompletionRequest {
     stream: Option<bool>,
     state: Option<Value>,
     questions: Option<Map<String, Value>>,
+    /// OpenAI-compatible generation options (tools, tool_choice, temperature, etc.).
+    #[serde(flatten)]
+    extra: Map<String, Value>,
 }
 
 #[derive(Debug, Deserialize)]
 struct ChatMessage {
     role: String,
-    content: String,
+    #[serde(default)]
+    content: Value,
+    /// Preserve additional OpenAI message fields such as tool_calls and tool_call_id.
+    #[serde(flatten)]
+    extra: Map<String, Value>,
+}
+
+impl ChatMessage {
+    fn prompt_content(&self) -> String {
+        match &self.content {
+            Value::String(content) => content.clone(),
+            Value::Null => String::new(),
+            content => content.to_string(),
+        }
+    }
+
+    fn to_value(&self) -> Value {
+        let mut message = self.extra.clone();
+        message.insert("role".into(), Value::String(self.role.clone()));
+        message.insert("content".into(), self.content.clone());
+        Value::Object(message)
+    }
 }
 
 pub fn app(dependencies: AppDependencies) -> Router {
@@ -267,7 +291,7 @@ async fn complete(
                 .iter()
                 .rev()
                 .find(|message| message.role == "user")
-                .map(|message| message.content.clone())
+                .map(ChatMessage::prompt_content)
                 .unwrap_or_else(|| messages_to_prompt(messages))
         }),
         _ => None,
@@ -360,14 +384,21 @@ async fn complete(
         "dispatching completion request to terminal strategy"
     );
 
+    let generative_messages = request.messages.as_ref().map(|messages| {
+        Value::Array(messages.iter().map(ChatMessage::to_value).collect())
+    });
+    let generative_options = request.messages.as_ref().map(|_| &request.extra);
+
     match state
         .dispatcher
-        .execute(
+        .execute_with_messages(
             &record.request_id,
             strategy,
             &fallback_prompt,
             request.state.as_ref(),
             request.questions.as_ref(),
+            generative_messages.as_ref(),
+            generative_options,
         )
         .await
     {
@@ -734,7 +765,7 @@ fn capture(sender: &mpsc::Sender<RouteRecord>, record: RouteRecord) {
 fn messages_to_prompt(messages: &[ChatMessage]) -> String {
     messages
         .iter()
-        .map(|message| format!("{}: {}", message.role, message.content))
+        .map(|message| format!("{}: {}", message.role, message.prompt_content()))
         .collect::<Vec<_>>()
         .join("\n\n")
 }
@@ -782,6 +813,36 @@ mod tests {
     fn existing_chat_completion_payload_is_preserved() {
         let payload = json!({"choices": [{"message": {"content": "hello"}}]});
         assert_eq!(openai_chat_response(&payload, None), payload);
+    }
+
+    #[test]
+    fn chat_request_preserves_tool_messages_and_generation_options() {
+        let request: CompletionRequest = serde_json::from_value(json!({
+            "messages": [
+                {"role": "assistant", "content": null, "tool_calls": [{
+                    "id": "call_lookup",
+                    "type": "function",
+                    "function": {"name": "lookup", "arguments": "{}"}
+                }]},
+                {"role": "tool", "tool_call_id": "call_lookup", "content": "lookup result"}
+            ],
+            "tools": [{
+                "type": "function",
+                "function": {"name": "lookup", "parameters": {"type": "object"}}
+            }],
+            "tool_choice": "auto",
+            "temperature": 0.25
+        })).unwrap();
+
+        let messages = request.messages.as_ref().unwrap();
+        assert_eq!(
+            messages[0].to_value()["tool_calls"][0]["id"],
+            "call_lookup"
+        );
+        assert_eq!(messages[1].to_value()["tool_call_id"], "call_lookup");
+        assert_eq!(request.extra["tool_choice"], "auto");
+        assert_eq!(request.extra["temperature"], 0.25);
+        assert!(request.extra["tools"].is_array());
     }
 
     // ---- task-owned cascade and graph telemetry ---------------------------
