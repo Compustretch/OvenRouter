@@ -815,6 +815,36 @@ mod tests {
         assert_eq!(openai_chat_response(&payload, None), payload);
     }
 
+    #[test]
+    fn chat_request_preserves_tool_messages_and_generation_options() {
+        let request: CompletionRequest = serde_json::from_value(json!({
+            "messages": [
+                {"role": "assistant", "content": null, "tool_calls": [{
+                    "id": "call_lookup",
+                    "type": "function",
+                    "function": {"name": "lookup", "arguments": "{}"}
+                }]},
+                {"role": "tool", "tool_call_id": "call_lookup", "content": "lookup result"}
+            ],
+            "tools": [{
+                "type": "function",
+                "function": {"name": "lookup", "parameters": {"type": "object"}}
+            }],
+            "tool_choice": "auto",
+            "temperature": 0.25
+        })).unwrap();
+
+        let messages = request.messages.as_ref().unwrap();
+        assert_eq!(
+            messages[0].to_value()["tool_calls"][0]["id"],
+            "call_lookup"
+        );
+        assert_eq!(messages[1].to_value()["tool_call_id"], "call_lookup");
+        assert_eq!(request.extra["tool_choice"], "auto");
+        assert_eq!(request.extra["temperature"], 0.25);
+        assert!(request.extra["tools"].is_array());
+    }
+
     // ---- task-owned cascade and graph telemetry ---------------------------
 
     use crate::pipeline::cascade::Cascade;
