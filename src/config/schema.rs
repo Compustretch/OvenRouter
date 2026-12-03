@@ -21,7 +21,7 @@ pub struct RouterConfig {
     /// Terminal typed-decision execution through Ollaya.
     #[serde(default)]
     pub decision: ExecutionConfig,
-    /// Terminal generative execution through Ollama.
+    /// Terminal generative execution through the configured provider (Ollama by default).
     #[serde(default)]
     pub generative: ExecutionConfig,
 }
