@@ -430,6 +430,7 @@ fn log_attempt(
 #[cfg(test)]
 mod tests {
     use super::{DownstreamDispatcher, Provider};
+    use crate::config::GenerativeProtocol;
     use crate::pipeline::tier::Strategy;
     use serde_json::Value;
     use std::time::Duration;
@@ -497,6 +498,42 @@ mod tests {
             true,
             true,
         ).unwrap()
+    }
+
+    #[tokio::test]
+    async fn openai_compatible_dispatch_records_cloudflare_gateway_provider() {
+        let generative = stub(
+            "200 OK",
+            r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}]}"#,
+            Duration::ZERO,
+        ).await;
+        let router = DownstreamDispatcher::new_with_generative_config(
+            "http://127.0.0.1:1".into(),
+            "laya:en".into(),
+            generative,
+            "deepseek-ai/deepseek-v4.1-flash-1017".into(),
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            2,
+            Duration::from_secs(10),
+            Duration::from_secs(30),
+            false,
+            true,
+            GenerativeProtocol::OpenAiChatCompletions,
+            None,
+            Default::default(),
+        ).unwrap();
+
+        let result = router
+            .execute("cloudflare-test", Strategy::Generative, "hello", None, None)
+            .await
+            .unwrap();
+
+        assert_eq!(result.final_result.provider, Some(Provider::CloudflareAiGateway));
+        assert_eq!(
+            result.final_result.model_id.as_deref(),
+            Some("deepseek-ai/deepseek-v4.1-flash-1017")
+        );
     }
 
     fn decision_request() -> (Value, serde_json::Map<String, Value>) {
