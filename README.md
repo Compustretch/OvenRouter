@@ -236,7 +236,7 @@ The current `master` completion path has not completed the tool-routing transiti
 
 The current `DecisionRunner` evaluates supplied typed questions and injects a separate Jev-eligibility question. It does **not** select a tool. The current `GenerativeRunner` sends a prompt to `/api/generate`; it does **not** generate native structured tool calls. The current runtime has no Ollaya tool-selector stage or MCP/tool executor.
 
-## Current configuration
+## Default configuration
 
 The runtime loads `config/router.toml` and `config/tasks.toml` by default. Override their paths with `ROUTER_CONFIG` and `TASKS_CONFIG` respectively.
 
