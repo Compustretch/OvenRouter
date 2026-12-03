@@ -227,7 +227,7 @@ label_min_confidence = { jev_capable = 0.95, needs_llm = 0.70 }
 min_confidence = 0.85
 ```
 
-`config/router.toml` contains deployment settings for the legacy tier compatibility blocks and the current `decision` and `generative` terminal strategies. Provider identity and strategy identity are separate: `decision` is currently executed by Ollaya, and `generative` by Ollama. Model identifiers such as `laya:en` and `gemma3:latest` are configuration values, not strategy names.
+`config/router.toml` contains deployment settings for the legacy tier compatibility blocks and the current `decision` and `generative` terminal strategies. Provider identity and strategy identity are separate: `decision` is currently executed by Ollaya, while `generative` defaults to Ollama and can be configured for other inference endpoints. Model identifiers such as `laya:en` and `gemma3:latest` are configuration values, not strategy names.
 
 The `generative` terminal strategy defaults to Ollama's native `/api/generate` protocol. It can also use an OpenAI-compatible Chat Completions endpoint. The protocol, endpoint, model, bearer-token environment variable, and additional headers are deployment configuration; they do not add a cascade tier or change the `generative` strategy.
 
@@ -249,7 +249,7 @@ headers = {
 
 Set `CLOUDFLARE_API_TOKEN` in the router process environment; do not put credentials in the TOML file. The token must have the Cloudflare permissions required for AI Gateway and Workers AI access. Replace the account ID in the endpoint with the Cloudflare account that owns the gateway.
 
-`cf-aig-allowed-providers` constrains this request to Subconscious. This is useful for provider-specific evaluation because it avoids silently measuring a fallback provider. Use Cloudflare's provider-order preference header instead when fallback across providers is intentional. The model identifier above is the third-party model ID, without the `@cf/` prefix used for Cloudflare-hosted Workers AI catalog models.
+`cf-aig-allowed-providers` constrains this request to Subconscious. This is useful for provider-specific evaluation because it avoids silently measuring a fallback provider. Use Cloudflare's provider-order preference header instead when fallback across providers is intentional. The model identifier above is the third-party model ID, without the `@cf/` prefix used for Cloudflare-hosted Workers AI catalog models. Other catalog-listed Subconscious model IDs include `z-ai/glm-5.3`; see the [DeepSeek V4.1 Flash](https://developers.cloudflare.com/ai/models/deepseek-ai/deepseek-v4.1-flash-1017/) and [GLM-5.3](https://developers.cloudflare.com/ai/models/z-ai/glm-5.3/) entries in Cloudflare's model catalog.
 
 For OpenAI-compatible chat requests, OvenRouter forwards the original `messages` array instead of flattening the conversation into a prompt. Prompt-only requests are represented as a single user message. The existing Ollama protocol and its default configuration remain unchanged.
 
@@ -312,6 +312,7 @@ Configure its endpoint, model format, model identifier, and timeout on the tier 
 | `DECISION_MODEL` | Current Decision model | `laya:en` |
 | `GENERATIVE_ENDPOINT` | Current Generative provider endpoint | `http://127.0.0.1:11434/api/generate` |
 | `GENERATIVE_MODEL` | Current Generative model | `gemma3:latest` |
+| `CLOUDFLARE_API_TOKEN` | Bearer token referenced by `router.generative.api_key_env` | Required for Cloudflare AI Gateway configuration |
 | `CLICKHOUSE_URL` | ClickHouse HTTP endpoint | `http://127.0.0.1:8123` |
 | `RUST_LOG` | Tracing verbosity | `info` |
 
