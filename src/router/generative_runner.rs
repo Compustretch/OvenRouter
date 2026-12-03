@@ -2,7 +2,7 @@
 
 use super::downstream::DownstreamError;
 use crate::config::GenerativeProtocol;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::{collections::BTreeMap, time::{Duration, Instant}};
 
 #[derive(Clone)]
@@ -52,7 +52,7 @@ impl GenerativeRunner {
         request_id: &str,
         prompt: &str,
     ) -> Result<(Value, Duration), DownstreamError> {
-        self.invoke_with_messages(request_id, prompt, None).await
+        self.invoke_with_messages(request_id, prompt, None, None).await
     }
 
     /// Invoke the configured protocol. OpenAI-compatible endpoints receive the
@@ -63,6 +63,7 @@ impl GenerativeRunner {
         request_id: &str,
         prompt: &str,
         messages: Option<&Value>,
+        options: Option<&Map<String, Value>>,
     ) -> Result<(Value, Duration), DownstreamError> {
         let start = Instant::now();
         let payload = match self.protocol {
@@ -88,6 +89,16 @@ impl GenerativeRunner {
                 })
             }
         };
+        let mut payload = payload;
+        if self.protocol == GenerativeProtocol::OpenAiChatCompletions {
+            if let (Some(options), Some(object)) = (options, payload.as_object_mut()) {
+                for (name, value) in options {
+                    if !matches!(name.as_str(), "model" | "messages" | "stream") {
+                        object.insert(name.clone(), value.clone());
+                    }
+                }
+            }
+        }
 
         let mut request = self.client.post(&self.endpoint);
         for (name, value) in &self.headers {
@@ -231,7 +242,7 @@ mod tests {
         ]);
 
         let (body, _) = runner
-            .invoke_with_messages("request-123", "Say hello.", Some(&messages))
+            .invoke_with_messages("request-123", "Say hello.", Some(&messages), None)
             .await
             .unwrap();
 
