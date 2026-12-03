@@ -360,14 +360,22 @@ async fn complete(
         "dispatching completion request to terminal strategy"
     );
 
+    let generative_messages = request.messages.as_ref().map(|messages| {
+        Value::Array(messages.iter().map(|message| json!({
+            "role": message.role,
+            "content": message.content,
+        })).collect())
+    });
+
     match state
         .dispatcher
-        .execute(
+        .execute_with_messages(
             &record.request_id,
             strategy,
             &fallback_prompt,
             request.state.as_ref(),
             request.questions.as_ref(),
+            generative_messages.as_ref(),
         )
         .await
     {
