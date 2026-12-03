@@ -2,7 +2,7 @@ mod schema;
 
 use std::{error::Error, fs, path::Path};
 
-pub use schema::{AppConfig, RouterConfig};
+pub use schema::{AppConfig, GenerativeProtocol, RouterConfig};
 
 pub fn load_from_path(path: impl AsRef<Path>) -> Result<AppConfig, Box<dyn Error>> {
     let contents = fs::read_to_string(path)?;
@@ -27,6 +27,22 @@ fn parse(contents: &str) -> Result<AppConfig, Box<dyn Error>> {
         validate_endpoint_timeout(name, execution.enabled, execution.endpoint.as_deref(), execution.timeout_ms)?;
         if execution.enabled && execution.model.as_deref().is_some_and(|model| model.trim().is_empty()) {
             return Err(format!("router.{name}.model must be non-empty when configured").into());
+        }
+        if execution.api_key_env.as_deref().is_some_and(|name| name.trim().is_empty()) {
+            return Err(format!("router.{name}.api_key_env must be non-empty when configured").into());
+        }
+        if name == "generative" {
+            for (header, value) in &execution.headers {
+                reqwest::header::HeaderName::from_bytes(header.as_bytes())
+                    .map_err(|error| format!("router.generative.headers has invalid name {header:?}: {error}"))?;
+                reqwest::header::HeaderValue::from_str(value)
+                    .map_err(|error| format!("router.generative.headers[{header:?}] is invalid: {error}"))?;
+            }
+            if execution.api_key_env.is_some()
+                && execution.headers.keys().any(|header| header.eq_ignore_ascii_case("authorization"))
+            {
+                return Err("router.generative.headers must not set Authorization when api_key_env is configured".into());
+            }
         }
     }
 
