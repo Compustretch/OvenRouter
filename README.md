@@ -229,6 +229,30 @@ min_confidence = 0.85
 
 `config/router.toml` contains deployment settings for the legacy tier compatibility blocks and the current `decision` and `generative` terminal strategies. Provider identity and strategy identity are separate: `decision` is currently executed by Ollaya, and `generative` by Ollama. Model identifiers such as `laya:en` and `gemma3:latest` are configuration values, not strategy names.
 
+The `generative` terminal strategy defaults to Ollama's native `/api/generate` protocol. It can also use an OpenAI-compatible Chat Completions endpoint. The protocol, endpoint, model, bearer-token environment variable, and additional headers are deployment configuration; they do not add a cascade tier or change the `generative` strategy.
+
+For example, to send requests through Cloudflare AI Gateway and require Subconscious as the upstream provider:
+
+```toml
+[router.generative]
+enabled = true
+protocol = "open_ai_chat_completions"
+endpoint = "https://api.cloudflare.com/client/v4/accounts/REPLACE_WITH_ACCOUNT_ID/ai/v1/chat/completions"
+model = "deepseek-ai/deepseek-v4.1-flash-1017"
+api_key_env = "CLOUDFLARE_API_TOKEN"
+timeout_ms = 120000
+headers = {
+  "cf-aig-gateway-id" = "default",
+  "cf-aig-allowed-providers" = "subconscious"
+}
+```
+
+Set `CLOUDFLARE_API_TOKEN` in the router process environment; do not put credentials in the TOML file. The token must have the Cloudflare permissions required for AI Gateway and Workers AI access. Replace the account ID in the endpoint with the Cloudflare account that owns the gateway.
+
+`cf-aig-allowed-providers` constrains this request to Subconscious. This is useful for provider-specific evaluation because it avoids silently measuring a fallback provider. Use Cloudflare's provider-order preference header instead when fallback across providers is intentional. The model identifier above is the third-party model ID, without the `@cf/` prefix used for Cloudflare-hosted Workers AI catalog models.
+
+For OpenAI-compatible chat requests, OvenRouter forwards the original `messages` array instead of flattening the conversation into a prompt. Prompt-only requests are represented as a single user message. The existing Ollama protocol and its default configuration remain unchanged.
+
 The target tool-requirement task will replace the legacy route labels with `no_tool_required` and `tool_required`. Its fallback and calibration policy must be chosen to reflect the cost of missed tool calls versus unnecessary tool-selection attempts. The example above is the **current configuration**, not the proposed future task configuration.
 
 ## Build and run
