@@ -470,9 +470,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let downstream_timeout = decision_timeout.max(generative_timeout);
     let generative_api_key = config.router.generative.api_key_env.as_deref()
-        .map(|name| std::env::var(name).map_err(|_| {
-            format!("router.generative.api_key_env references unset environment variable {name}")
-        }))
+        .map(|name| {
+            std::env::var(name).map_err(|_| {
+                std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!("router.generative.api_key_env references unset environment variable {name}"),
+                )
+            })
+        })
         .transpose()?;
     let dispatcher = DownstreamDispatcher::new_with_generative_config(
         decision_endpoint,
