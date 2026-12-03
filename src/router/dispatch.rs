@@ -265,7 +265,7 @@ impl DownstreamDispatcher {
                 }
             }
             Strategy::Generative => {
-                self.invoke_generative(request_id, prompt, attempts, started, messages).await
+                self.invoke_generative(request_id, prompt, attempts, started, messages, options).await
             }
             Strategy::Rules | Strategy::FastText | Strategy::Encoder => {
                 let error = DownstreamError::InvalidResponse(format!(
