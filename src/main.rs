@@ -469,16 +469,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         config.router.generative.timeout_ms.unwrap_or(default_execution_timeout_ms),
     );
     let downstream_timeout = decision_timeout.max(generative_timeout);
-    let generative_api_key = config.router.generative.api_key_env.as_deref()
-        .map(|name| {
-            std::env::var(name).map_err(|_| {
-                std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    format!("router.generative.api_key_env references unset environment variable {name}"),
-                )
+    let generative_api_key = if config.router.generative.enabled {
+        config.router.generative.api_key_env.as_deref()
+            .map(|name| {
+                let value = std::env::var(name).map_err(|_| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        format!("router.generative.api_key_env references unset environment variable {name}"),
+                    )
+                })?;
+                if value.trim().is_empty() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        format!("environment variable {name} configured by router.generative.api_key_env is empty"),
+                    ));
+                }
+                Ok(value)
             })
-        })
-        .transpose()?;
+            .transpose()?
+    } else {
+        None
+    };
     let dispatcher = DownstreamDispatcher::new_with_generative_config(
         decision_endpoint,
         decision_model,
