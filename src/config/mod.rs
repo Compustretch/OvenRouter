@@ -2,7 +2,7 @@ mod schema;
 
 use std::{error::Error, fs, path::Path};
 
-pub use schema::{AppConfig, RouterConfig};
+pub use schema::{AppConfig, GenerativeProtocol, RouterConfig};
 
 pub fn load_from_path(path: impl AsRef<Path>) -> Result<AppConfig, Box<dyn Error>> {
     let contents = fs::read_to_string(path)?;
@@ -27,6 +27,22 @@ fn parse(contents: &str) -> Result<AppConfig, Box<dyn Error>> {
         validate_endpoint_timeout(name, execution.enabled, execution.endpoint.as_deref(), execution.timeout_ms)?;
         if execution.enabled && execution.model.as_deref().is_some_and(|model| model.trim().is_empty()) {
             return Err(format!("router.{name}.model must be non-empty when configured").into());
+        }
+        if execution.api_key_env.as_deref().is_some_and(|name| name.trim().is_empty()) {
+            return Err(format!("router.{name}.api_key_env must be non-empty when configured").into());
+        }
+        if name == "generative" {
+            for (header, value) in &execution.headers {
+                reqwest::header::HeaderName::from_bytes(header.as_bytes())
+                    .map_err(|error| format!("router.generative.headers has invalid name {header:?}: {error}"))?;
+                reqwest::header::HeaderValue::from_str(value)
+                    .map_err(|error| format!("router.generative.headers[{header:?}] is invalid: {error}"))?;
+            }
+            if execution.api_key_env.is_some()
+                && execution.headers.keys().any(|header| header.eq_ignore_ascii_case("authorization"))
+            {
+                return Err("router.generative.headers must not set Authorization when api_key_env is configured".into());
+            }
         }
     }
 
@@ -85,6 +101,43 @@ mod tests {
         assert_eq!(config.router.decision.model.as_deref(), Some("laya:en"));
         assert_eq!(config.router.generative.model.as_deref(), Some("gemma3:latest"));
         assert_eq!(config.router.decision.timeout_ms, Some(90000));
+    }
+
+    #[test]
+    fn parses_cloudflare_openai_compatible_generative_settings() {
+        let config = parse(r#"
+            [router.generative]
+            enabled = true
+            protocol = "open_ai_chat_completions"
+            endpoint = "https://api.cloudflare.com/client/v4/accounts/account-id/ai/v1/chat/completions"
+            model = "deepseek-ai/deepseek-v4.1-flash-1017"
+            api_key_env = "CLOUDFLARE_API_TOKEN"
+            headers = { "cf-aig-gateway-id" = "default", "cf-aig-allowed-providers" = "subconscious" }
+        "#).unwrap();
+
+        assert_eq!(
+            config.router.generative.protocol,
+            GenerativeProtocol::OpenAiChatCompletions
+        );
+        assert_eq!(
+            config.router.generative.api_key_env.as_deref(),
+            Some("CLOUDFLARE_API_TOKEN")
+        );
+        assert_eq!(
+            config.router.generative.headers.get("cf-aig-allowed-providers").map(String::as_str),
+            Some("subconscious")
+        );
+    }
+
+    #[test]
+    fn rejects_authorization_header_when_api_key_env_is_configured() {
+        let result = parse(r#"
+            [router.generative]
+            enabled = true
+            api_key_env = "CLOUDFLARE_API_TOKEN"
+            headers = { "Authorization" = "Bearer hard-coded-secret" }
+        "#);
+        assert!(result.is_err_and(|error| error.to_string().contains("must not set Authorization")));
     }
 
     #[test]
