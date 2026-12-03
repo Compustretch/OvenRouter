@@ -1,4 +1,5 @@
 use serde::Deserialize;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Deserialize)]
 pub struct AppConfig {
@@ -50,6 +51,17 @@ pub struct TierConfig {
     pub timeout_ms: Option<u64>,
 }
 
+/// Wire protocol for the terminal generative executor.
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum GenerativeProtocol {
+    /// Ollama's native /api/generate request and response format.
+    #[default]
+    OllamaGenerate,
+    /// OpenAI-compatible Chat Completions request and response format.
+    OpenAiChatCompletions,
+}
+
 /// Configuration for a terminal execution strategy. Provider and model identity
 /// are deployment settings; they are deliberately separate from Strategy.
 #[derive(Debug, Default, Deserialize)]
@@ -62,4 +74,13 @@ pub struct ExecutionConfig {
     pub model: Option<String>,
     #[serde(default)]
     pub timeout_ms: Option<u64>,
+    /// Protocol used by the generative executor. Decision keeps its default and ignores this.
+    #[serde(default)]
+    pub protocol: GenerativeProtocol,
+    /// Environment variable containing the bearer token for OpenAI-compatible endpoints.
+    #[serde(default)]
+    pub api_key_env: Option<String>,
+    /// Additional HTTP headers sent with every generative request.
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
 }
