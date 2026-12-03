@@ -95,12 +95,36 @@ pub struct CompletionRequest {
     stream: Option<bool>,
     state: Option<Value>,
     questions: Option<Map<String, Value>>,
+    /// OpenAI-compatible generation options (tools, tool_choice, temperature, etc.).
+    #[serde(flatten)]
+    extra: Map<String, Value>,
 }
 
 #[derive(Debug, Deserialize)]
 struct ChatMessage {
     role: String,
-    content: String,
+    #[serde(default)]
+    content: Value,
+    /// Preserve additional OpenAI message fields such as tool_calls and tool_call_id.
+    #[serde(flatten)]
+    extra: Map<String, Value>,
+}
+
+impl ChatMessage {
+    fn prompt_content(&self) -> String {
+        match &self.content {
+            Value::String(content) => content.clone(),
+            Value::Null => String::new(),
+            content => content.to_string(),
+        }
+    }
+
+    fn to_value(&self) -> Value {
+        let mut message = self.extra.clone();
+        message.insert("role".into(), Value::String(self.role.clone()));
+        message.insert("content".into(), self.content.clone());
+        Value::Object(message)
+    }
 }
 
 pub fn app(dependencies: AppDependencies) -> Router {
@@ -267,7 +291,7 @@ async fn complete(
                 .iter()
                 .rev()
                 .find(|message| message.role == "user")
-                .map(|message| message.content.clone())
+                .map(ChatMessage::prompt_content)
                 .unwrap_or_else(|| messages_to_prompt(messages))
         }),
         _ => None,
@@ -361,11 +385,9 @@ async fn complete(
     );
 
     let generative_messages = request.messages.as_ref().map(|messages| {
-        Value::Array(messages.iter().map(|message| json!({
-            "role": message.role,
-            "content": message.content,
-        })).collect())
+        Value::Array(messages.iter().map(ChatMessage::to_value).collect())
     });
+    let generative_options = request.messages.as_ref().map(|_| &request.extra);
 
     match state
         .dispatcher
@@ -376,6 +398,7 @@ async fn complete(
             request.state.as_ref(),
             request.questions.as_ref(),
             generative_messages.as_ref(),
+            generative_options,
         )
         .await
     {
@@ -742,7 +765,7 @@ fn capture(sender: &mpsc::Sender<RouteRecord>, record: RouteRecord) {
 fn messages_to_prompt(messages: &[ChatMessage]) -> String {
     messages
         .iter()
-        .map(|message| format!("{}: {}", message.role, message.content))
+        .map(|message| format!("{}: {}", message.role, message.prompt_content()))
         .collect::<Vec<_>>()
         .join("\n\n")
 }
