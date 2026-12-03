@@ -1,6 +1,7 @@
-use std::time::{Duration, Instant};
+use std::{collections::BTreeMap, time::{Duration, Instant}};
 
-use serde_json::Value;
+use serde_json::{Map, Value};
+use crate::config::GenerativeProtocol;
 use tracing::{info, warn};
 
 use crate::pipeline::tier::Strategy;
@@ -15,6 +16,7 @@ use super::generative_runner::GenerativeRunner;
 pub enum Provider {
     Ollaya,
     Ollama,
+    CloudflareAiGateway,
 }
 
 impl Provider {
@@ -22,6 +24,7 @@ impl Provider {
         match self {
             Self::Ollaya => "ollaya",
             Self::Ollama => "ollama",
+            Self::CloudflareAiGateway => "cloudflare_ai_gateway",
         }
     }
 }
@@ -71,6 +74,7 @@ pub struct DownstreamDispatcher {
     generative: Option<GenerativeRunner>,
     decision_model: String,
     generative_model: String,
+    generative_provider: Provider,
 }
 
 impl DownstreamDispatcher {
@@ -88,6 +92,45 @@ impl DownstreamDispatcher {
         decision_enabled: bool,
         generative_enabled: bool,
     ) -> Result<Self, reqwest::Error> {
+        Self::new_with_generative_config(
+            decision_endpoint,
+            decision_model,
+            generative_endpoint,
+            generative_model,
+            decision_timeout,
+            generative_timeout,
+            breaker_threshold,
+            breaker_window,
+            breaker_open_duration,
+            decision_enabled,
+            generative_enabled,
+            GenerativeProtocol::OllamaGenerate,
+            None,
+            BTreeMap::new(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_generative_config(
+        decision_endpoint: String,
+        decision_model: String,
+        generative_endpoint: String,
+        generative_model: String,
+        decision_timeout: Duration,
+        generative_timeout: Duration,
+        breaker_threshold: usize,
+        breaker_window: Duration,
+        breaker_open_duration: Duration,
+        decision_enabled: bool,
+        generative_enabled: bool,
+        generative_protocol: GenerativeProtocol,
+        generative_api_key: Option<String>,
+        generative_headers: BTreeMap<String, String>,
+    ) -> Result<Self, reqwest::Error> {
+        let generative_provider = match generative_protocol {
+            GenerativeProtocol::OllamaGenerate => Provider::Ollama,
+            GenerativeProtocol::OpenAiChatCompletions => Provider::CloudflareAiGateway,
+        };
         Ok(Self {
             decision: if decision_enabled {
                 Some(DecisionRunner::new(
@@ -102,16 +145,20 @@ impl DownstreamDispatcher {
                 None
             },
             generative: if generative_enabled {
-                Some(GenerativeRunner::new(
+                Some(GenerativeRunner::with_config(
                     generative_endpoint,
                     generative_model.clone(),
                     generative_timeout,
+                    generative_protocol,
+                    generative_api_key,
+                    generative_headers,
                 )?)
             } else {
                 None
             },
             decision_model,
             generative_model,
+            generative_provider,
         })
     }
 
@@ -122,6 +169,19 @@ impl DownstreamDispatcher {
         prompt: &str,
         state: Option<&Value>,
         questions: Option<&serde_json::Map<String, Value>>,
+    ) -> Result<DispatchOutcome, DispatchFailure> {
+        self.execute_with_messages(request_id, strategy, prompt, state, questions, None, None).await
+    }
+
+    pub async fn execute_with_messages(
+        &self,
+        request_id: &str,
+        strategy: Strategy,
+        prompt: &str,
+        state: Option<&Value>,
+        questions: Option<&Map<String, Value>>,
+        messages: Option<&Value>,
+        options: Option<&Map<String, Value>>,
     ) -> Result<DispatchOutcome, DispatchFailure> {
         let started = Instant::now();
         let mut attempts = Vec::with_capacity(2);
@@ -140,7 +200,7 @@ impl DownstreamDispatcher {
                             failure_reason: Some("decision_disabled".into()),
                         });
                         return self.invoke_generative(
-                            request_id, prompt, attempts, started,
+                            request_id, prompt, attempts, started, messages, options,
                         ).await;
                     }
                 };
@@ -200,12 +260,12 @@ impl DownstreamDispatcher {
                             error = %error,
                             "decision attempt did not produce an accepted result; trying generative"
                         );
-                        self.invoke_generative(request_id, prompt, attempts, started).await
+                        self.invoke_generative(request_id, prompt, attempts, started, messages, options).await
                     }
                 }
             }
             Strategy::Generative => {
-                self.invoke_generative(request_id, prompt, attempts, started).await
+                self.invoke_generative(request_id, prompt, attempts, started, messages, options).await
             }
             Strategy::Rules | Strategy::FastText | Strategy::Encoder => {
                 let error = DownstreamError::InvalidResponse(format!(
@@ -234,12 +294,14 @@ impl DownstreamDispatcher {
         prompt: &str,
         mut attempts: Vec<DispatchAttempt>,
         started: Instant,
+        messages: Option<&Value>,
+        options: Option<&Map<String, Value>>,
     ) -> Result<DispatchOutcome, DispatchFailure> {
         let Some(generative) = self.generative.as_ref() else {
             let reason = "generative_disabled";
             attempts.push(DispatchAttempt {
                 strategy: Strategy::Generative,
-                provider: Some(Provider::Ollama),
+                provider: Some(self.generative_provider),
                 model_id: Some(self.generative_model.clone()),
                 outcome: "disabled".into(),
                 latency: Duration::ZERO,
@@ -250,7 +312,7 @@ impl DownstreamDispatcher {
                 attempts,
                 final_result: FinalResult {
                     strategy: Strategy::Generative,
-                    provider: Some(Provider::Ollama),
+                    provider: Some(self.generative_provider),
                     model_id: Some(self.generative_model.clone()),
                     status: "failure",
                     failure_reason: Some(reason.into()),
@@ -259,23 +321,23 @@ impl DownstreamDispatcher {
             });
         };
 
-        match generative.invoke(request_id, prompt).await {
+        match generative.invoke_with_messages(request_id, prompt, messages, options).await {
             Ok((payload, elapsed)) => {
                 attempts.push(DispatchAttempt {
                     strategy: Strategy::Generative,
-                    provider: Some(Provider::Ollama),
+                    provider: Some(self.generative_provider),
                     model_id: Some(self.generative_model.clone()),
                     outcome: "success".into(),
                     latency: elapsed,
                     failure_reason: None,
                 });
-                log_attempt(request_id, Strategy::Generative, Provider::Ollama, "success", elapsed);
+                log_attempt(request_id, Strategy::Generative, self.generative_provider, "success", elapsed);
                 Ok(DispatchOutcome {
                     payload,
                     attempts,
                     final_result: FinalResult {
                         strategy: Strategy::Generative,
-                        provider: Some(Provider::Ollama),
+                        provider: Some(self.generative_provider),
                         model_id: Some(self.generative_model.clone()),
                         status: "success",
                         failure_reason: None,
@@ -288,17 +350,17 @@ impl DownstreamDispatcher {
                 let elapsed = started.elapsed();
                 attempts.push(DispatchAttempt {
                     strategy: Strategy::Generative,
-                    provider: Some(Provider::Ollama),
+                    provider: Some(self.generative_provider),
                     model_id: Some(self.generative_model.clone()),
                     outcome: outcome.into(),
                     latency: elapsed,
                     failure_reason: Some(reason.into()),
                 });
-                log_attempt(request_id, Strategy::Generative, Provider::Ollama, outcome, elapsed);
+                log_attempt(request_id, Strategy::Generative, self.generative_provider, outcome, elapsed);
                 warn!(
                     request_id,
                     strategy = "generative",
-                    provider = "ollama",
+                    provider = self.generative_provider.as_str(),
                     reason_code = reason,
                     error = %error,
                     "generative attempt failed"
@@ -308,7 +370,7 @@ impl DownstreamDispatcher {
                     attempts,
                     final_result: FinalResult {
                         strategy: Strategy::Generative,
-                        provider: Some(Provider::Ollama),
+                        provider: Some(self.generative_provider),
                         model_id: Some(self.generative_model.clone()),
                         status: "failure",
                         failure_reason: Some(reason.into()),
@@ -370,6 +432,7 @@ fn log_attempt(
 #[cfg(test)]
 mod tests {
     use super::{DownstreamDispatcher, Provider};
+    use crate::config::GenerativeProtocol;
     use crate::pipeline::tier::Strategy;
     use serde_json::Value;
     use std::time::Duration;
@@ -437,6 +500,42 @@ mod tests {
             true,
             true,
         ).unwrap()
+    }
+
+    #[tokio::test]
+    async fn openai_compatible_dispatch_records_cloudflare_gateway_provider() {
+        let generative = stub(
+            "200 OK",
+            r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}]}"#,
+            Duration::ZERO,
+        ).await;
+        let router = DownstreamDispatcher::new_with_generative_config(
+            "http://127.0.0.1:1".into(),
+            "laya:en".into(),
+            generative,
+            "deepseek-ai/deepseek-v4.1-flash-1017".into(),
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            2,
+            Duration::from_secs(10),
+            Duration::from_secs(30),
+            false,
+            true,
+            GenerativeProtocol::OpenAiChatCompletions,
+            None,
+            Default::default(),
+        ).unwrap();
+
+        let result = router
+            .execute("cloudflare-test", Strategy::Generative, "hello", None, None)
+            .await
+            .unwrap();
+
+        assert_eq!(result.final_result.provider, Some(Provider::CloudflareAiGateway));
+        assert_eq!(
+            result.final_result.model_id.as_deref(),
+            Some("deepseek-ai/deepseek-v4.1-flash-1017")
+        );
     }
 
     fn decision_request() -> (Value, serde_json::Map<String, Value>) {
