@@ -164,7 +164,7 @@ mod tests {
                 let text = String::from_utf8_lossy(&request[..n]).to_string();
                 let _ = tx.send(text);
                 let response = format!(
-                    "HTTP/1.1 200 OK\\r\\ncontent-type: application/json\\r\\ncontent-length: {}\\r\\nconnection: close\\r\\n\\r\\n{body}",
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()
                 );
                 let _ = stream.write_all(response.as_bytes()).await;
@@ -206,7 +206,7 @@ mod tests {
         assert!(lower.contains("cf-aig-allowed-providers: subconscious"));
         assert!(lower.contains("x-request-id: request-123"));
 
-        let request_body = request.split("\\r\\n\\r\\n").nth(1).unwrap();
+        let request_body = request.split("\r\n\r\n").nth(1).unwrap();
         let payload: Value = serde_json::from_str(request_body).unwrap();
         assert_eq!(payload["model"], "deepseek-ai/deepseek-v4.1-flash-1017");
         assert_eq!(payload["messages"], messages);
@@ -230,7 +230,7 @@ mod tests {
         runner.invoke("request-456", "Say hello.").await.unwrap();
 
         let request = request_rx.await.unwrap();
-        let request_body = request.split("\\r\\n\\r\\n").nth(1).unwrap();
+        let request_body = request.split("\r\n\r\n").nth(1).unwrap();
         let payload: Value = serde_json::from_str(request_body).unwrap();
         assert_eq!(payload["messages"], json!([{"role": "user", "content": "Say hello."}]));
     }
@@ -250,7 +250,7 @@ mod tests {
 
         assert_eq!(body, json!({"response":"hello"}));
         let request = request_rx.await.unwrap();
-        let request_body = request.split("\\r\\n\\r\\n").nth(1).unwrap();
+        let request_body = request.split("\r\n\r\n").nth(1).unwrap();
         let payload: Value = serde_json::from_str(request_body).unwrap();
         assert_eq!(payload["prompt"], "Say hello.");
         assert_eq!(payload["model"], "gemma3:latest");
