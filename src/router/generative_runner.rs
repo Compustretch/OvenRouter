@@ -91,7 +91,7 @@ impl GenerativeRunner {
 
         let mut request = self.client.post(&self.endpoint);
         for (name, value) in &self.headers {
-            request = request.header(name, value);
+            request = request.header(name.as_str(), value.as_str());
         }
         request = request.header("X-Request-ID", request_id);
         if let Some(api_key) = self.api_key.as_deref() {
@@ -109,6 +109,18 @@ impl GenerativeRunner {
                     DownstreamError::Transport(e.to_string())
                 }
             })?;
+
+        if let Some(log_id) = response
+            .headers()
+            .get("cf-aig-log-id")
+            .and_then(|value| value.to_str().ok())
+        {
+            tracing::info!(
+                request_id,
+                cf_aig_log_id = log_id,
+                "received Cloudflare AI Gateway log correlation ID"
+            );
+        }
 
         let status = response.status();
         if !status.is_success() {
