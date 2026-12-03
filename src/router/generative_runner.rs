@@ -285,6 +285,10 @@ mod tests {
         let payload: Value = serde_json::from_str(request_body).unwrap();
         assert_eq!(payload["model"], "deepseek-ai/deepseek-v4.1-flash-1017");
         assert_eq!(payload["messages"], messages);
+        assert_eq!(payload["tools"], options["tools"]);
+        assert_eq!(payload["tool_choice"], "auto");
+        assert_eq!(payload["temperature"], 0.25);
+        assert_eq!(payload["max_tokens"], 512);
         assert_eq!(payload["stream"], false);
     }
 
