@@ -469,7 +469,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         config.router.generative.timeout_ms.unwrap_or(default_execution_timeout_ms),
     );
     let downstream_timeout = decision_timeout.max(generative_timeout);
-    let dispatcher = DownstreamDispatcher::new_with_enabled(
+    let generative_api_key = if config.router.generative.enabled {
+        config.router.generative.api_key_env.as_deref()
+            .map(|name| {
+                let value = std::env::var(name).map_err(|_| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        format!("router.generative.api_key_env references unset environment variable {name}"),
+                    )
+                })?;
+                if value.trim().is_empty() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        format!("environment variable {name} configured by router.generative.api_key_env is empty"),
+                    ));
+                }
+                Ok(value)
+            })
+            .transpose()?
+    } else {
+        None
+    };
+    let dispatcher = DownstreamDispatcher::new_with_generative_config(
         decision_endpoint,
         decision_model,
         generative_endpoint,
@@ -481,6 +502,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Duration::from_secs(30),
         config.router.decision.enabled,
         config.router.generative.enabled,
+        config.router.generative.protocol,
+        generative_api_key,
+        config.router.generative.headers.clone(),
     )?;
 
     let clickhouse_url = env_or("CLICKHOUSE_URL", "http://127.0.0.1:8123");
